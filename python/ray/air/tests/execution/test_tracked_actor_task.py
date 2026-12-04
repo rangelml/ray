@@ -1,4 +1,5 @@
 from collections import Counter
+from unittest.mock import Mock
 
 import pytest
 
@@ -6,6 +7,7 @@ import ray
 from ray.air import ResourceRequest
 from ray.air.execution import FixedResourceManager, PlacementGroupResourceManager
 from ray.air.execution._internal.actor_manager import RayActorManager
+from ray.exceptions import ObjectReconstructionFailedError
 
 RESOURCE_MANAGERS = [FixedResourceManager, PlacementGroupResourceManager]
 
@@ -114,6 +116,35 @@ def test_error_custom(ray_start_4_cpus, resource_manager_cls):
     actor_manager.next()
     actor_manager.next()
     assert stats["exception"] == 1
+
+
+@pytest.mark.parametrize("resource_manager_cls", RESOURCE_MANAGERS)
+def test_lost_task_result(ray_start_4_cpus, resource_manager_cls, monkeypatch):
+    actor_manager = RayActorManager(resource_manager=resource_manager_cls())
+    actor_error = Mock()
+    task_error = Mock()
+    tracked_actor = actor_manager.add_actor(
+        cls=Actor,
+        kwargs={},
+        resource_request=ResourceRequest([{"CPU": 1}]),
+        on_error=actor_error,
+    )
+    actor_manager.next()
+    future = actor_manager.schedule_actor_task(
+        tracked_actor, "foo", (1,), on_error=task_error, _return_future=True
+    )
+    error = ObjectReconstructionFailedError(future.hex())
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ray, "get", Mock(side_effect=error))
+        actor_manager.next()
+
+    task_error.assert_called_once_with(tracked_actor, error)
+    actor_error.assert_not_called()
+    assert actor_manager.is_actor_started(tracked_actor)
+    assert not actor_manager.is_actor_failed(tracked_actor)
+    actor_manager.remove_actor(tracked_actor)
+    actor_manager.next()
 
 
 if __name__ == "__main__":

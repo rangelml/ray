@@ -14,7 +14,7 @@ from ray.air.execution.resources import (
     ResourceManager,
     ResourceRequest,
 )
-from ray.exceptions import RayActorError, RayTaskError
+from ray.exceptions import ObjectReconstructionFailedError, RayActorError, RayTaskError
 
 logger = logging.getLogger(__name__)
 
@@ -282,7 +282,7 @@ class RayActorManager:
             if tracked_actor_task._on_error:
                 tracked_actor_task._on_error(tracked_actor, exception)
 
-        elif isinstance(exception, RayTaskError):
+        elif isinstance(exception, (RayTaskError, ObjectReconstructionFailedError)):
             # Otherwise only the task failed. Invoke callback
             if tracked_actor_task._on_error:
                 tracked_actor_task._on_error(tracked_actor, exception)
